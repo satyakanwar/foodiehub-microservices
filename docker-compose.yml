@@ -1,0 +1,88 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports: ["5672:5672", "15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  user-service:
+    build: {context: ., dockerfile: Dockerfile.backend}
+    command: uvicorn services.user.main:app --host 0.0.0.0 --port 8001
+    environment: {JWT_SECRET: "${JWT_SECRET:-local-dev-secret-change-me}", DATA_DIR: /data}
+    volumes: ["user_data:/data"]
+    ports: ["8001:8001"]
+
+  catalogue-service:
+    build: {context: ., dockerfile: Dockerfile.backend}
+    command: uvicorn services.catalogue.main:app --host 0.0.0.0 --port 8002
+    environment: {DATA_DIR: /data}
+    volumes: ["catalogue_data:/data"]
+    ports: ["8002:8002"]
+
+  cart-service:
+    build: {context: ., dockerfile: Dockerfile.backend}
+    command: uvicorn services.cart.main:app --host 0.0.0.0 --port 8003
+    environment: {DATA_DIR: /data}
+    volumes: ["cart_data:/data"]
+    ports: ["8003:8003"]
+
+  payment-service:
+    build: {context: ., dockerfile: Dockerfile.backend}
+    command: uvicorn services.payment.main:app --host 0.0.0.0 --port 8005
+    environment: {DATA_DIR: /data}
+    volumes: ["payment_data:/data"]
+    ports: ["8005:8005"]
+
+  order-service:
+    build: {context: ., dockerfile: Dockerfile.backend}
+    command: uvicorn services.order.main:app --host 0.0.0.0 --port 8004
+    environment:
+      DATA_DIR: /data
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    volumes: ["order_data:/data"]
+    ports: ["8004:8004"]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+
+  notification-service:
+    build: {context: ., dockerfile: Dockerfile.backend}
+    command: python -m services.notification.consumer
+    environment:
+      DATA_DIR: /data
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    volumes: ["notification_data:/data"]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+
+  gateway:
+    build: {context: ., dockerfile: Dockerfile.backend}
+    command: uvicorn gateway.main:app --host 0.0.0.0 --port 8000
+    environment:
+      JWT_SECRET: "${JWT_SECRET:-local-dev-secret-change-me}"
+      USER_URL: http://user-service:8001
+      CATALOGUE_URL: http://catalogue-service:8002
+      CART_URL: http://cart-service:8003
+      ORDER_URL: http://order-service:8004
+      PAYMENT_URL: http://payment-service:8005
+    ports: ["8000:8000"]
+    depends_on: [user-service, catalogue-service, cart-service, payment-service, order-service]
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev"
+    volumes: ["./frontend:/app"]
+    ports: ["5173:5173"]
+    environment: {VITE_API_URL: http://localhost:8000}
+    depends_on: [gateway]
+
+volumes:
+  user_data:
+  catalogue_data:
+  cart_data:
+  order_data:
+  payment_data:
+  notification_data:
